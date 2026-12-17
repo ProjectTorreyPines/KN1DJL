@@ -4,7 +4,9 @@ using Dierckx
 import KN1DJl
 
 
-const REPO_ROOT = normpath(joinpath(@__DIR__, "..", ".."))
+# Root of a KN1DPy checkout (for Python parity tests). Set KN1DPY_ROOT, or
+# keep KN1DPy cloned next to this repository.
+const REPO_ROOT = normpath(get(ENV, "KN1DPY_ROOT", joinpath(@__DIR__, "..", "..", "KN1DPy")))
 const PY_RTOL = 5e-8
 const PY_ATOL = 0.0
 

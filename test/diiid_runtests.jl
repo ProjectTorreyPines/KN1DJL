@@ -2,7 +2,8 @@ using Test
 using NPZ
 using KN1DJl
 
-const DIIID_DIR = normpath(joinpath(@__DIR__, "..", "..", "examples", "DIII-D"))
+# DIII-D example inputs/outputs live in the KN1DPy repository.
+const DIIID_DIR = normpath(joinpath(get(ENV, "KN1DPY_ROOT", joinpath(@__DIR__, "..", "..", "KN1DPy")), "examples", "DIII-D"))
 const DIIID_INPUT_NPZ = joinpath(DIIID_DIR, "python_output", "KN1D_input.npz")
 const DIIID_CONFIG = joinpath(DIIID_DIR, "python_output", "config.json")
 

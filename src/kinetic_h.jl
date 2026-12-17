@@ -317,6 +317,10 @@ mutable struct KineticH
     # Optional final consistency/error diagnostics.
     jh::Union{Nothing,JohnsonHinnov}
     # Johnson-Hinnov data/interpolator object when that rate model is used.
+    ni_input::Union{Nothing,Vector{Float64}}
+    # Optional ion density profile on mesh.x. When nothing, ni = ne (KN1D's
+    # quasi-neutral assumption). Electron-impact rates always use mesh.ne;
+    # charge exchange, H-P elastic and recombination use ni.
 end
 
 function KHCollisions(config::CollisionConfig)::KHCollisions
@@ -343,8 +347,9 @@ function KineticH(
     compute_errors::Bool=false,
     debrief::Integer=0,
     debug::Integer=0,
-    config_path::AbstractString="./config.json",
+    config_path::AbstractString=DEFAULT_CONFIG_PATH,
     initialize_static::Bool=false,
+    ni::Union{Nothing,AbstractVector{<:Real}}=nothing,
     )::KineticH
     mesh.mesh_type == "h" || throw(ArgumentError("KineticH requires a mesh with mesh_type == \"h\""))
 
@@ -364,6 +369,11 @@ function KineticH(
 
     vxi_f = Float64.(vxi)
     fHBC_f = Float64.(fHBC)
+    ni_f = ni === nothing ? nothing : Vector{Float64}(Float64.(ni))
+    if ni_f !== nothing
+        length(ni_f) == nx || throw(DimensionMismatch("ni length must match mesh.x length"))
+        all(v -> isfinite(v) && v >= 0.0, ni_f) || throw(ArgumentError("ni must be finite and non-negative"))
+    end
     vx_neg = findall(<(0.0), mesh.vx)
     vx_pos = findall(>(0.0), mesh.vx)
     vx_zero = findall(==(0.0), mesh.vx)
@@ -415,6 +425,7 @@ function KineticH(
         KineticHH2Moments(),
         KineticHErrors(),
         jh,
+        ni_f,
     )
 
     _init_fhbc_input!(kh)
@@ -482,7 +493,7 @@ function _as_vector_or(x, nx::Int, default::Float64, name::AbstractString)::Vect
     return Vector{Float64}(v)
 end
 
-function run_procedure(kh::KineticH; fH2=nothing, fSH=nothing, fH=nothing, nHP=nothing, THP=nothing)::KHResults
+function run_procedure(kh::KineticH; fH2=nothing, fSH=nothing, fH=nothing, nHP=nothing, THP=nothing, alpha_pol_loss=nothing)::KHResults
     nvr, nvx, nx = kh.nvr, kh.nvx, kh.nx
 
     # Normalize optional inputs into concrete arrays so the transport kernels can
@@ -492,6 +503,11 @@ function run_procedure(kh::KineticH; fH2=nothing, fSH=nothing, fH=nothing, nHP=n
     fH_f = _as_array3_or_zeros(fH, nvr, nvx, nx, "fH")
     nHP_f = _as_vector_or(nHP, nx, 0.0, "nHP")
     THP_f = _as_vector_or(THP, nx, 1.0, "THP")
+    # alpha_pol_loss is supplied as a physical loss frequency (1/s), matching
+    # KineticMesh's extra_loss_rate convention. The solver's internal alpha_c
+    # array (like alpha_ion, Alpha_CX, gamma_wall) is in inverse-length units
+    # (1/m) -- dividing by vth here converts, exactly as alpha_ion = sigv*ne/vth.
+    alpha_pol_loss_f = _as_vector_or(alpha_pol_loss, nx, 0.0, "alpha_pol_loss") ./ kh.vth
 
     # Match Python: H2-H elastic collisions are disabled for a zero molecular distribution.
     kh.collisions = KHCollisions(
@@ -548,7 +564,7 @@ function run_procedure(kh::KineticH; fH2=nothing, fSH=nothing, fH=nothing, nHP=n
     # Solve the steady kinetic transport problem by directional sweeps and
     # collision/source generations.
     fH_out, nH_out, alpha_c, Beta_CX_sum, collision_freqs, m_sums =
-        _run_iteration_scheme(kh, fH_f, nH, gamma_wall)
+        _run_iteration_scheme(kh, fH_f, nH, gamma_wall, alpha_pol_loss_f)
 
     # Convert the converged distribution into physical moments and diagnostics.
     results = _compile_results(kh, fH_out, nH_out, fSH_f, gamma_wall, alpha_c, Beta_CX_sum, collision_freqs, m_sums)
@@ -931,12 +947,13 @@ function _compute_ni!(kh::KineticH, nHP::Vector{Float64})::Nothing
 
     length(nHP) == kh.nx || throw(DimensionMismatch("nHP length must match kh.nx"))
     ni = Vector{Float64}(undef, kh.nx)
+    base = kh.ni_input === nothing ? kh.mesh.ne : kh.ni_input
     if kh.ni_correct
         @inbounds for k in 1:kh.nx
-            ni[k] = kh.mesh.ne[k] - Float64(nHP[k])
+            ni[k] = base[k] - Float64(nHP[k])
         end
     else
-        copyto!(ni, kh.mesh.ne)
+        copyto!(ni, base)
     end
     @inbounds for k in 1:kh.nx
         floor_ne = 0.01 * kh.mesh.ne[k]
@@ -1381,20 +1398,27 @@ function _compute_omega_values(kh::KineticH, fH::Array{Float64,3}, nH::Vector{Fl
     return CollisionType(Omega_H_H, Omega_H_P, Omega_H_H2)
 end
       
-function _compute_collision_frequency(kh::KineticH, collision_freqs::CollisionType{Vector{Float64}}, gamma_wall::Array{Float64, 3})::Array{Float64, 3}
+function _compute_collision_frequency(
+    kh::KineticH,
+    collision_freqs::CollisionType{Vector{Float64}},
+    gamma_wall::Array{Float64, 3},
+    alpha_pol_loss::Vector{Float64},
+)::Array{Float64, 3}
     nvr = kh.nvr
     nvx = kh.nvx
     nx = kh.nx
 
     # Total loss frequency in the transport equation: ionization, wall loss,
-    # charge-exchange sink when enabled, and elastic scattering loss.
+    # charge-exchange sink when enabled, elastic scattering loss, and (when
+    # supplied by a caller coupling multiple chords, e.g. poloidal transport
+    # near an X-point) an extra isotropic loss frequency.
     Omega_EL = collision_freqs.H_P + collision_freqs.H_H2 + collision_freqs.H_H
     alpha_c = Array{Float64, 3}(undef, nvr, nvx, nx)
     if kh.collisions.H_P_CX
         @inbounds for k in 1:nx
             for j in 1:nvx
                 for i in 1:nvr
-                    alpha_c[i, j, k] = kh.internal.Alpha_CX[i, j, k] + kh.internal.alpha_ion[k] + Omega_EL[k] + gamma_wall[i, j, k]
+                    alpha_c[i, j, k] = kh.internal.Alpha_CX[i, j, k] + kh.internal.alpha_ion[k] + Omega_EL[k] + gamma_wall[i, j, k] + alpha_pol_loss[k]
                 end
             end
         end
@@ -1402,7 +1426,7 @@ function _compute_collision_frequency(kh::KineticH, collision_freqs::CollisionTy
         @inbounds for k in 1:nx
             for j in 1:nvx
                 for i in 1:nvr
-                    alpha_c[i, j, k] = kh.internal.alpha_ion[k] + Omega_EL[k] + gamma_wall[i, j, k]
+                    alpha_c[i, j, k] = kh.internal.alpha_ion[k] + Omega_EL[k] + gamma_wall[i, j, k] + alpha_pol_loss[k]
                 end
             end
         end
@@ -1412,8 +1436,13 @@ function _compute_collision_frequency(kh::KineticH, collision_freqs::CollisionTy
     return alpha_c
 end
 
-function _compute_collisions_frequency(kh::KineticH, collision_freqs::CollisionType{Vector{Float64}}, gamma_wall::Array{Float64, 3})::Array{Float64, 3}
-    return _compute_collision_frequency(kh, collision_freqs, gamma_wall)
+function _compute_collisions_frequency(
+    kh::KineticH,
+    collision_freqs::CollisionType{Vector{Float64}},
+    gamma_wall::Array{Float64, 3},
+    alpha_pol_loss::Vector{Float64},
+)::Array{Float64, 3}
+    return _compute_collision_frequency(kh, collision_freqs, gamma_wall, alpha_pol_loss)
 end
 
 function _test_grid_spacing(kh::KineticH, alpha_c::Array{Float64,3})::Nothing
@@ -1816,8 +1845,9 @@ function _run_iteration_scheme(
     kh::KineticH,
     fH::Array{Float64,3},
     nH::Vector{Float64},
-    gamma_wall::Array{Float64, 3}
-    )::Tuple{Array{Float64,3}, 
+    gamma_wall::Array{Float64, 3},
+    alpha_pol_loss::Vector{Float64},
+    )::Tuple{Array{Float64,3},
     Vector{Float64}, 
     Array{Float64,3}, 
     Array{Float64, 3},
@@ -1854,7 +1884,7 @@ function _run_iteration_scheme(
         # Build the current transport operator: effective elastic frequencies,
         # total loss frequency, and sweep coefficients.
         collision_freqs = _compute_omega_values(kh, fH, nH)
-        alpha_c = _compute_collisions_frequency(kh, collision_freqs, gamma_wall)
+        alpha_c = _compute_collisions_frequency(kh, collision_freqs, gamma_wall, alpha_pol_loss)
         meq_coeffs = _compute_mesh_equation_coefficients(kh, alpha_c)
 
         # Generation 0: direct boundary/source neutrals transported without

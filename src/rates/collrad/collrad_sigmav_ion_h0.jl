@@ -189,7 +189,7 @@ function collrad_sigmav_ion_h0(ne::Real, Te::Real)::Float64
     ne_cm3 = Float64(ne) / 1.0e6
     indte = clamp(10.0 * (log10(Float64(Te)) + 1.2), 0.0, 59.0)
     indne = clamp(2.0 * (log10(ne_cm3) - 10.0), 0.0, 14.0)
-    return exp(LOGSIGMAV_H0_ITP(indne, indte))
+    return exp(LOGSIGMAV_H0_ITP(indne, indte)) * 1.0e-6
 end
 
 function collrad_sigmav_ion_h0(ne::AbstractVector{<:Real}, Te::AbstractVector{<:Real})::Vector{Float64}

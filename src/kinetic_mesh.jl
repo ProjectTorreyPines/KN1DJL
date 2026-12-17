@@ -8,6 +8,10 @@ struct KineticMesh
     vx::Vector{Float64}
     vr::Vector{Float64}
     Tnorm::Float64
+    # Extra loss-rate profile (1/s) supplied via `extra_loss_rate`, evaluated
+    # on the final x grid. Zero unless a caller (e.g. a poloidal-transport
+    # coupling between chords) requested extra grid resolution to resolve it.
+    alpha_pol_loss::Vector{Float64}
 end
 
 function KineticMesh(
@@ -21,7 +25,9 @@ function KineticMesh(
     jh=nothing,
     E0::Vector{Float64}=[0.0],
     fctr=nothing,
-    config_path::String="./config.json",
+    full_domain::Bool=false,
+    config_path::AbstractString=DEFAULT_CONFIG_PATH,
+    extra_loss_rate::Union{Nothing,Vector{Float64}}=nothing,
 )::KineticMesh
     nx = length(x)
     println("Generating Kinetic $(mesh_type) Mesh...")
@@ -61,7 +67,9 @@ function KineticMesh(
     end
 
     xmax_clip = maximum(x)
-    if mesh_type == "h"
+    if full_domain
+        xmax = xmax_clip
+    elseif mesh_type == "h"
         expdown = max(-5.0, minimum(y))
         xmax = min(interp_1d(y, x, expdown; fill_value="extrapolate"), xmax_clip)
     else
@@ -73,6 +81,11 @@ function KineticMesh(
     @inbounds for i in eachindex(xfine)
         xfine[i] = clamp(xmin + (xmax - xmin) * (i - 1) / 1000, xmin, xmax_clip)
     end
+    # Pin the endpoint exactly (as numpy.linspace does): rounding can leave
+    # xfine[end] an ulp below xmax, so evaluating the profiles at xmax (the
+    # last point of the spatial mesh) falls outside the interpolant -> NaN Ti
+    # -> an empty velocity mesh.
+    xfine[end] = xmax
 
     Ti_itp = linear_interp_1d(x, Ti; fill_value="extrapolate")
     Te_itp = linear_interp_1d(x, Te)
@@ -138,6 +151,15 @@ function KineticMesh(
         end
     end
 
+    extra_loss_fine = zeros(Float64, nxfine)
+    if extra_loss_rate !== nothing
+        length(extra_loss_rate) == nx ||
+            throw(DimensionMismatch("extra_loss_rate must have length $nx (matching x)"))
+        extra_loss_itp = linear_interp_1d(x, extra_loss_rate; fill_value="extrapolate")
+        evaluate!(extra_loss_fine, extra_loss_itp, xfine)
+        react_rate_fine .+= extra_loss_fine
+    end
+
     dx_max = Vector{Float64}(undef, nxfine)
     vrmin = minimum(vr)
     dx_cap = 0.02 * fctrf
@@ -146,9 +168,10 @@ function KineticMesh(
     end
 
     dx_itp = linear_interp_1d(xfine, dx_max; fill_value="extrapolate", assume_sorted=true)
-    x_rev = Float64[xmax]
+    xmax_mesh = full_domain ? xmax_clip : xmax
+    x_rev = Float64[xmax_mesh]
     sizehint!(x_rev, 256)
-    xpt = xmax
+    xpt = xmax_mesh
     while xpt > xmin
         push!(x_rev, xpt)
         dxpt1 = dx_itp(xpt)
@@ -177,9 +200,15 @@ function KineticMesh(
     evaluate!(neH, n_fine_itp, xH)
     evaluate!(PipeDiaH, PipeDia_fine_itp, xH)
 
+    alpha_pol_lossH = zeros(Float64, nh)
+    if extra_loss_rate !== nothing
+        extra_loss_fine_itp = linear_interp_1d(xfine, extra_loss_fine; assume_sorted=true)
+        evaluate!(alpha_pol_lossH, extra_loss_fine_itp, xH)
+    end
+
     vx, vr, Tnorm = create_vr_vx_mesh(nv, TiH; E0=E0)
 
-    return KineticMesh(mesh_type, xH, TiH, TeH, neH, PipeDiaH, vx, vr, Tnorm)
+    return KineticMesh(mesh_type, xH, TiH, TeH, neH, PipeDiaH, vx, vr, Tnorm, alpha_pol_lossH)
 end
 
 function create_vr_vx_mesh(
