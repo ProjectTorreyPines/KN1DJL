@@ -2,7 +2,9 @@ using Test
 using JSON
 using KN1DJl
 
-const INTERP_REPO_ROOT = normpath(joinpath(@__DIR__, "..", ".."))
+# Root of a KN1DPy checkout (for Python parity tests). Set KN1DPY_ROOT, or
+# keep KN1DPy cloned next to this repository.
+const INTERP_REPO_ROOT = normpath(get(ENV, "KN1DPY_ROOT", joinpath(@__DIR__, "..", "..", "KN1DPy")))
 const INTERP_PYTHON = let
     override = get(ENV, "KN1DJL_PYTHON", "")
     if !isempty(override)
@@ -67,6 +69,7 @@ function _interp_fixture()
         [-1.0, -0.5, 0.5, 1.0],
         [0.5, 1.0],
         1.0,
+        [0.0, 0.0, 0.0],
     )
     mesh_b = KineticMesh(
         "fixture",
@@ -78,6 +81,7 @@ function _interp_fixture()
         [-0.75, -0.25, 0.25, 0.75],
         [0.5, 0.9],
         1.0,
+        [0.0, 0.0],
     )
     fa = Array{Float64,3}(undef, 2, 4, 3)
     @inbounds for k in 1:3, j in 1:4, i in 1:2

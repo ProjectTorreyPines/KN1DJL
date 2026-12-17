@@ -10,7 +10,9 @@ const HAS_BENCHMARKTOOLS = let
     end
 end
 
-const REPO_ROOT = normpath(joinpath(@__DIR__, "..", ".."))
+# Root of a KN1DPy checkout (for Python parity tests). Set KN1DPY_ROOT, or
+# keep KN1DPy cloned next to this repository.
+const REPO_ROOT = normpath(get(ENV, "KN1DPY_ROOT", joinpath(@__DIR__, "..", "..", "KN1DPy")))
 const PYTHON = let
     override = get(ENV, "KN1DJL_PYTHON", "")
     if !isempty(override)
@@ -32,6 +34,7 @@ function interp_fixture()
         [-1.5, -1.0, -0.5, 0.5, 1.0, 1.5],
         [0.35, 0.7, 1.1],
         1.0,
+        zeros(Float64, 16),
     )
     mesh_b = KineticMesh(
         "fixture",
@@ -43,6 +46,7 @@ function interp_fixture()
         [-1.25, -0.75, -0.25, 0.25, 0.75, 1.25],
         [0.4, 0.8, 1.0],
         1.0,
+        zeros(Float64, 12),
     )
 
     fa = Array{Float64,3}(undef, length(mesh_a.vr), length(mesh_a.vx), length(mesh_a.x))

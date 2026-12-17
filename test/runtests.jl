@@ -9,6 +9,15 @@ include("kinetic_h2_runtests.jl")
 include("kn1d_lite_runtests.jl")
 include("diiid_runtests.jl")
 include("interp_fvrxx_runtests.jl")
+# The UEDGE coupling tests need UEDGE state files (uedge_state*.h5), which are
+# not distributed with the public repository. Run them only when present.
+if all(isfile, joinpath.(@__DIR__, "UEDGE", ["uedge_state.h5", "uedge_state_2.h5", "uedge_state_3.h5"]))
+    include("UEDGE/uedge_runtests.jl")
+else
+    @testset "UEDGE coupling" begin
+        @test_skip "UEDGE state files (test/UEDGE/uedge_state*.h5) not present"
+    end
+end
     
 CONFIG_PATH = joinpath(@__DIR__, "..", "config.json")
 
@@ -16,7 +25,7 @@ CONFIG_PATH = joinpath(@__DIR__, "..", "config.json")
     cfg = @inferred get_config(CONFIG_PATH)
     @test cfg isa KN1DConfig
     @test cfg.kinetic_h.mesh_size == 10
-    @test cfg.kinetic_h.ion_rate == "adas"
+    @test cfg.kinetic_h.ion_rate == "collrad"
     @test cfg.kinetic_h2.mesh_size == 6
     @test cfg.collisions.SIMPLE_CX
 end

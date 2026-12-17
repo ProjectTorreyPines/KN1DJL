@@ -104,3 +104,41 @@ end
         @test sum(r.fH) ≈ Float64(py["fH_sum"]) atol=1e8 rtol=1e-7
     end
 end
+
+@testset "KN1D lite flux matching" begin
+    isfile(KN1D_LITE_TEST_CONFIG) || _write_kn1d_lite_test_config()
+    x = collect(range(0.0, 0.06, length=13))
+    Te = collect(range(60.0, 250.0, length=13))
+    Ti = 1.2 .* Te
+    n = collect(range(1.0e19, 3.0e19, length=13))
+    vxi = zeros(13)
+    kw = (boundary_temperature_eV=20.0, truncate=1.0e-4, max_gen=100, config_path=KN1D_LITE_TEST_CONFIG)
+    trapz(xx, yy) = sum(0.5 .* (yy[2:end] .+ yy[1:end-1]) .* diff(xx))
+
+    # incident_flux fixes the one-way flux regardless of incident_n0
+    r = kn1d_lite(x, 2, Ti, Te, n, vxi, 123.0; incident_flux=1.0e20, kw...)
+    @test isapprox(r.GammaxHBC, 1.0e20; rtol=1e-12)
+
+    target = 5.0e19
+    fo = kn1d_lite_flux_matched(x, 2, Ti, Te, n, vxi, target; kw...)
+    ro = fo.result
+    @test fo.converged
+    @test isapprox(ro.GammaxH[1], target; rtol=2e-3)
+    # particle balance: what enters net is ionized or leaves through the far end
+    @test isapprox(trapz(ro.xH, ro.Sion), ro.GammaxH[1] - ro.GammaxH[end]; rtol=0.02)
+
+    # an outward-leaking volumetric source makes the response affine; the
+    # secant iteration must still hit the target
+    p = prepare_kn1d_lite(x, 2, Ti, Te, n, vxi, 1.0; kw...)
+    dv = KN1DJl.VSpaceDifferentials(p.kh.mesh.vr, p.kh.mesh.vx)
+    M = create_shifted_maxwellian(p.kh.mesh.vr, p.kh.mesh.vx, [20.0], [0.0], 2, 1, p.kh.mesh.Tnorm)[:, :, 1]
+    M ./= sum(dv.dvr_vol[i] * M[i, j] * dv.dvx[j] for i in axes(M, 1), j in axes(M, 2))
+    fSH = zeros(size(M)..., length(p.kh.mesh.x))
+    for k in eachindex(p.kh.mesh.x)
+        p.kh.mesh.x[k] < 0.01 && (fSH[:, :, k] .= 3.0e21 .* M)
+    end
+    fs = kn1d_lite_flux_matched(x, 2, Ti, Te, n, vxi, target; fSH_source=fSH, kw...)
+    @test fs.converged
+    @test isapprox(fs.result.GammaxH[1], target; rtol=2e-3)
+    @test fs.incident_flux > fo.incident_flux   # source atoms escaping at x[1] must be made up
+end

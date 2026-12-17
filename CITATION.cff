@@ -1,0 +1,38 @@
+cff-version: 1.2.0
+message: >-
+  If you use KN1DJl, please cite it together with the original KN1D report
+  and the KN1DPy translation it was ported from (listed under references).
+title: "KN1DJl: a Julia port of KN1D with UEDGE coupling"
+type: software
+authors:
+  - given-names: Sean
+    family-names: Lyons
+version: 0.1.0
+keywords:
+  - kinetic neutrals
+  - plasma edge
+  - KN1D
+  - UEDGE
+  - Julia
+references:
+  - type: report
+    title: >-
+      KN1D: A 1-D Space, 2-D Velocity, Kinetic Transport Algorithm for Atomic
+      and Molecular Hydrogen in an Ionizing Plasma
+    authors:
+      - given-names: B.
+        family-names: LaBombard
+    institution:
+      name: MIT Plasma Science and Fusion Center
+    number: PSFC/RR-01-3
+    year: 2001
+    url: "https://library.psfc.mit.edu/catalog/reports/2000/01rr/01rr003/01rr003_full.pdf"
+  - type: software
+    title: KN1DPy
+    authors:
+      - given-names: Nicholas
+        family-names: Brown
+      - given-names: Jamie
+        family-names: Dunsmore
+      - name: W&M plasma group
+    repository-code: "https://github.com/W-M-plasma-group/KN1DPy"

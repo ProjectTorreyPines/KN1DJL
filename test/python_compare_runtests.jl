@@ -2,7 +2,9 @@ using Test
 using JSON
 using KN1DJl
 
-const REPO_ROOT = normpath(joinpath(@__DIR__, "..", ".."))
+# Root of a KN1DPy checkout (for Python parity tests). Set KN1DPY_ROOT, or
+# keep KN1DPy cloned next to this repository.
+const REPO_ROOT = normpath(get(ENV, "KN1DPY_ROOT", joinpath(@__DIR__, "..", "..", "KN1DPy")))
 const PYTHON = let
     override = get(ENV, "KN1DJL_PYTHON", "")
     if !isempty(override)
@@ -158,7 +160,7 @@ end
             Te = np.full(5, 3.0)
             n = np.full(5, 1.0e18)
             PipeDia = np.full(5, 0.1)
-            km = KineticMesh('h', 1, x, Ti, Te, n, PipeDia, config_path='KN1DJl/config.json')
+            km = KineticMesh('h', 1, x, Ti, Te, n, PipeDia, config_path='$(escape_string(KN1DJl.DEFAULT_CONFIG_PATH))')
             print(json.dumps({
                 "nx": len(km.x),
                 "nvr": len(km.vr),
@@ -170,7 +172,7 @@ end
             """
         )
 
-        km = KineticMesh("h", 1, x, Ti, Te, n, PipeDia; config_path=joinpath(REPO_ROOT, "KN1DJl", "config.json"))
+        km = KineticMesh("h", 1, x, Ti, Te, n, PipeDia; config_path=KN1DJl.DEFAULT_CONFIG_PATH)
 
         @test length(km.x) == Int(py["nx"])
         @test length(km.vr) == Int(py["nvr"])

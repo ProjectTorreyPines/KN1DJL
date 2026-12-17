@@ -328,7 +328,7 @@ end
         end
 
         omega = KN1DJl._compute_omega_values(kh, fH, nH)
-        alpha_c = KN1DJl._compute_collision_frequency(kh, omega, gamma_wall)
+        alpha_c = KN1DJl._compute_collision_frequency(kh, omega, gamma_wall, zeros(Float64, kh.nx))
         meq = KN1DJl._compute_mesh_equation_coefficients(kh, alpha_c)
         beta = KN1DJl._compute_beta_cx(kh, fH)
         mh = KN1DJl._compute_mh_values(kh, fH, nH)

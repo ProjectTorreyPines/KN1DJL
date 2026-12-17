@@ -51,14 +51,29 @@ function kn1d(
     max_gen::Int = 100,
     compute_errors::Bool = false,
     debrief::Bool = false,
+    full_domain::Bool = false,
     Hdebug::Bool = false,
     Hdebrief::Bool = false,
     H2debug::Bool = false,
     H2debrief::Bool = false,
     interp_debug::Bool = false,
     File::Union{Nothing,String} = nothing,
-    config_path::String = "./config.json",
+    config_path::AbstractString = DEFAULT_CONFIG_PATH,
+    ni::Union{Nothing,AbstractVector{<:Real}} = nothing,
+    alpha_pol_loss::Union{Nothing,AbstractVector{<:Real}} = nothing,
+    alpha_pol_loss_on_mesh = nothing,
+    fSH_extra = nothing,
 )
+    # Optional extensions, all off by default (original KN1D behaviour):
+    # - `ni` (on x): ion density for the atomic charge exchange, H-P elastic
+    #   and recombination terms, as in `prepare_kn1d_lite`. Omitted, ni = n.
+    # - `alpha_pol_loss` (1/s, on x): extra atom loss frequency (e.g. poloidal
+    #   loss in a 1D chord). It also refines the atomic mesh, as in kn1d_lite.
+    #   `alpha_pol_loss_on_mesh(xH)` optionally replaces the values the solver
+    #   uses on the final atomic mesh.
+    # - `fSH_extra(kh_mesh)`: an extra atomic source distribution
+    #   (nvr x nvx x nxH, same units as the dissociation source fSH) added to
+    #   the molecular-dissociation source on every iteration.
     prompt = "KN1D => "
 
     # -------------------------------------------------------------------------
@@ -67,7 +82,7 @@ function kn1d(
 
     valid_ion_rates = ["collrad", "jh", "janev", "adas"]
 
-    cfg = get_config(config_path)
+    cfg = get_config(String(config_path))
 
     ion_rate_option = cfg.kinetic_h.ion_rate
     grid_fctr_h2 = cfg.kinetic_h2.grid_fctr
@@ -101,6 +116,7 @@ function kn1d(
         PipeDia;
         E0 = Eneut,
         fctr = fctr_h2,
+        full_domain = full_domain,
         config_path = config_path,
     )
 
@@ -125,8 +141,29 @@ function kn1d(
         jh = jh,
         E0 = E0_h,
         fctr = fctr_h,
+        full_domain = full_domain,
         config_path = config_path,
+        extra_loss_rate = alpha_pol_loss === nothing ? nothing : Float64.(collect(alpha_pol_loss)),
     )
+    if alpha_pol_loss_on_mesh !== nothing
+        vals = Float64.(alpha_pol_loss_on_mesh(kh_mesh.x))
+        length(vals) == length(kh_mesh.x) ||
+            throw(DimensionMismatch("alpha_pol_loss_on_mesh must return one value per atomic mesh point"))
+        all(>=(0.0), vals) || throw(ArgumentError("alpha_pol_loss_on_mesh must be non-negative"))
+        copyto!(kh_mesh.alpha_pol_loss, vals)
+    end
+    alpha_pol_loss_h = alpha_pol_loss === nothing && alpha_pol_loss_on_mesh === nothing ? nothing : kh_mesh.alpha_pol_loss
+    fSH_extra_h = fSH_extra === nothing ? nothing : Array{Float64,3}(fSH_extra(kh_mesh))
+    if fSH_extra_h !== nothing && size(fSH_extra_h) != (length(kh_mesh.vr), length(kh_mesh.vx), length(kh_mesh.x))
+        throw(DimensionMismatch("fSH_extra must return an nvr x nvx x nxH array on the atomic mesh"))
+    end
+    niA = if ni === nothing
+        nothing
+    else
+        length(ni) == length(x) || throw(DimensionMismatch("ni must have the same length as x"))
+        ratio = [n[k] > 0.0 ? ni[k] / n[k] : 1.0 for k in eachindex(n)]
+        max.(interp_1d(x, ratio, kh_mesh.x; fill_value = "extrapolate"), 0.0) .* kh_mesh.ne
+    end
 
     # -------------------------------------------------------------------------
     # Initialize variables
@@ -287,6 +324,7 @@ function kn1d(
         debrief = Hdebrief,
         debug = Hdebug,
         config_path = config_path,
+        ni = niA,
     )
 
     kinetic_h2 = KineticH2(
@@ -365,7 +403,9 @@ function kn1d(
         # Run kinetic_h
         # ---------------------------------------------------------------------
 
-        kh_results = run_procedure(kinetic_h; fH2 = fH2A, fSH = fSHA, fH = fH, nHP = nHPA, THP = THPA)
+        fSH_extra_h === nothing || (fSHA .+= fSH_extra_h)
+        kh_results = run_procedure(kinetic_h; fH2 = fH2A, fSH = fSHA, fH = fH, nHP = nHPA, THP = THPA,
+                                   alpha_pol_loss = alpha_pol_loss_h)
 
         fH = kh_results.fH
 

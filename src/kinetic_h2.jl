@@ -235,7 +235,7 @@ function KineticH2(
     compute_errors::Bool=false,
     debrief::Integer=0,
     debug::Integer=0,
-    config_path::AbstractString="./config.json",
+    config_path::AbstractString=DEFAULT_CONFIG_PATH,
     initialize_static::Bool=false,
 )::KineticH2
     mesh.mesh_type == "h2" || throw(ArgumentError("KineticH2 requires a mesh with mesh_type == \"h2\""))
@@ -492,9 +492,11 @@ function _init_sigv!(kh2::KineticH2)::Nothing
             log.(_Te),
         )
 
-        sigv[:, 2] .= (1.0 .+ fctr) .* sigv[:, 2]
+        # R2 (e + H2 -> H(1s) + H(1s)) lives in column 3 (Python sigv[:, 2]).
+        sigv[:, 3] .= (1.0 .+ fctr) .* sigv[:, 3]
 
-        sigv[:, 4] .= sigv[:, 4] .* (1.0/0.6)
+        # R4 (e + H2 -> e + p + H(1s)) lives in column 5 (Python sigv[:, 4]).
+        sigv[:, 5] .= sigv[:, 5] .* (1.0/0.6)
     end
 
     Alpha_Loss = Vector{Float64}(undef, kh2.nx)

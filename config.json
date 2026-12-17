@@ -1,7 +1,7 @@
 {
     "kinetic_h": {
         "mesh_size": 10,
-        "ion_rate": "adas",
+        "ion_rate": "collrad",
         "ci_test": true,
         "alpha_cx_test": false,
         "grid_fctr": 0.3,
