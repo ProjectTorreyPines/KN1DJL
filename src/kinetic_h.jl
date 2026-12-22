@@ -1361,6 +1361,14 @@ function _compute_omega_values(kh::KineticH, fH::Array{Float64,3}, nH::Vector{Fl
                 Wperp_paraH[k] = -s / nH[k]
             end
         end
+        # Apply the flattened velocity-space collision kernel at every x at
+        # once: alpha[:, k] = SIG_H_H * vec(fH[:, :, k]). The flattening is
+        # Julia's column-major order (row = i + (j - 1) * nvr), equivalent to
+        # NumPy reshape(..., order="F") in the reference implementation. One
+        # BLAS matrix-matrix product is ~100x faster than per-x scalar loops.
+        nvel = nvr * nvx
+        fH_flat = reshape(fH, nvel, nx)
+        alpha = kh.internal.SIG_H_H * fH_flat
         @inbounds for k in 1:nx
             s = 0.0
 
@@ -1369,21 +1377,9 @@ function _compute_omega_values(kh::KineticH, fH::Array{Float64,3}, nH::Vector{Fl
 
                 for i in 1:nvr
                     row = i + (j - 1) * nvr
-
-                    # Apply the flattened velocity-space collision kernel using
-                    # Julia's column-major order, equivalent to NumPy
-                    # reshape(..., order="F") in the reference implementation.
-                    alpha_ij = 0.0
-                    for j2 in 1:nvx
-                        for i2 in 1:nvr
-                            col = i2 + (j2 - 1) * nvr
-                            alpha_ij += kh.internal.SIG_H_H[row, col] * fH[i2, j2, k]
-                        end
-                    end
-
                     s += kh.dvr_vol[i] *
-                         alpha_ij *
-                         fH[i, j, k] *
+                         alpha[row, k] *
+                         fH_flat[row, k] *
                          dvxj
                 end
             end
@@ -2068,7 +2064,7 @@ function _compile_results(
         kh.output.piH_zz[k] = kh.output.piH_yy[k]
         qxH[k] = qxH_coef * qx_sum
         kh.output.SourceH[k] = source_sum
-        SideWallH[k] = side_wall_sum
+        SideWallH[k] = kh.vth * side_wall_sum  # gamma_wall is in normalized units (cf. CW_H)
         kh.output.SRecomb[k] = kh.recomb ? kh.vth * kh.internal.ni[k] * kh.internal.Rec[k] : 0.0
     end
 

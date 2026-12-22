@@ -224,38 +224,41 @@ function _interp_fvrxx_compensate!(
     nvr_b = length(mesh_b.vr)
     nvx_b = length(mesh_b.vx)
     sqrt_Tnorm_b = sqrt(mesh_b.Tnorm)
-    scratches = [MaxwellianScratch(nvr_b, nvx_b) for _ in 1:Threads.maxthreadid()]
+    # One task per chunk, each with its own scratch (see create_shifted_maxwellian)
+    @sync for ks in _thread_chunks(x_bound.start:x_bound.stop)
+        Threads.@spawn begin
+            scratch = MaxwellianScratch(nvr_b, nvx_b)
+            for k in ks
+                nb = 0.0
+                @inbounds for j in eachindex(mesh_b.vx)
+                    dvxj = vdiff_b.dvx[j]
+                    for i in eachindex(mesh_b.vr)
+                        nb += vdiff_b.dvr_vol[i] * fb[i, j, k] * dvxj
+                    end
+                end
 
-    Threads.@threads :static for k in x_bound.start:x_bound.stop
-        nb = 0.0
-        @inbounds for j in eachindex(mesh_b.vx)
-            dvxj = vdiff_b.dvx[j]
-            for i in eachindex(mesh_b.vr)
-                nb += vdiff_b.dvr_vol[i] * fb[i, j, k] * dvxj
+                nb <= 0.0 && continue
+                out = scratch.out
+                slice = @view fb[:, :, k]
+
+                while true
+                    s = compensate_distribution!(
+                        out,
+                        scratch,
+                        slice,
+                        vdiff_b,
+                        mesh_b.vr,
+                        mesh_b.vx,
+                        sqrt_Tnorm_b,
+                        target_vx[k],
+                        target_energy[k];
+                        nb=nb,
+                        assume_pos=false,
+                    )
+                    slice .= out
+                    s >= 1.0 && break
+                end
             end
-        end
-
-        nb <= 0.0 && continue
-        scratch = scratches[Threads.threadid()]
-        out = scratch.out
-        slice = @view fb[:, :, k]
-
-        while true
-            s = compensate_distribution!(
-                out,
-                scratch,
-                slice,
-                vdiff_b,
-                mesh_b.vr,
-                mesh_b.vx,
-                sqrt_Tnorm_b,
-                target_vx[k],
-                target_energy[k];
-                nb=nb,
-                assume_pos=false,
-            )
-            slice .= out
-            s >= 1.0 && break
         end
     end
 

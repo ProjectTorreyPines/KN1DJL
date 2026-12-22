@@ -191,6 +191,13 @@ function prepare_kn1d_lite(
     end
 
     cfg = get_config(String(config_path))
+    cfg.kinetic_h.ion_rate in ("collrad", "jh", "janev", "adas") ||
+        throw(ArgumentError(prompt * "invalid kinetic_h ion_rate '$(cfg.kinetic_h.ion_rate)' in $(config_path); expected collrad, jh, janev or adas"))
+    extra_bins = cfg.kinetic_h.extra_energy_bins_eV
+    if !isempty(extra_bins)
+        # as in kn1d: extra energies (eV) the atomic velocity mesh must resolve
+        E0 = unique(sort(matrix_mode ? Float64.(extra_bins) : vcat(E0, extra_bins)))
+    end
     jh_obj = jh !== nothing ? jh :
              cfg.kinetic_h.ion_rate == "jh" ? default_johnson_hinnov() :
              nothing

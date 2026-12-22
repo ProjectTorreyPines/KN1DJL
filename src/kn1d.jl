@@ -35,6 +35,16 @@ function trapz(x::AbstractVector, y::AbstractVector)
     return s
 end
 
+# A warm-start Dict is usable if it holds a previous solve on identical meshes.
+function _usable_warm_start(ws, kh_mesh, kh2_mesh)::Bool
+    ws === nothing && return false
+    haskey(ws, :fH) && haskey(ws, :GaugeH2) || return false
+    ws[:GaugeH2] > 0.0 || return false
+    size(ws[:fH]) == (length(kh_mesh.vr), length(kh_mesh.vx), length(kh_mesh.x)) || return false
+    size(ws[:fH2]) == (length(kh2_mesh.vr), length(kh2_mesh.vx), length(kh2_mesh.x)) || return false
+    return ws[:xH] == kh_mesh.x && ws[:xH2] == kh2_mesh.x
+end
+
 function kn1d(
     x::Vector{Float64},
     xlimiter::Float64,
@@ -49,6 +59,7 @@ function kn1d(
     PipeDia::Vector{Float64};
     truncate::Float64 = 1.0e-3,
     max_gen::Int = 100,
+    max_iter::Int = 100,
     compute_errors::Bool = false,
     debrief::Bool = false,
     full_domain::Bool = false,
@@ -63,6 +74,9 @@ function kn1d(
     alpha_pol_loss::Union{Nothing,AbstractVector{<:Real}} = nothing,
     alpha_pol_loss_on_mesh = nothing,
     fSH_extra = nothing,
+    # Optional Dict{Symbol,Any}: if it holds a previous solve on the same
+    # meshes it is used as the starting guess; on return it holds this solve.
+    warm_start::Union{Nothing,AbstractDict{Symbol,Any}} = nothing,
 )
     # Optional extensions, all off by default (original KN1D behaviour):
     # - `ni` (on x): ion density for the atomic charge exchange, H-P elastic
@@ -232,6 +246,24 @@ function kn1d(
 
     SpH2 = beta .* SpH2_hat
     SH2 = copy(SpH2)
+    SideWallHM = zeros(Float64, length(kh2_mesh.x))
+
+    # Warm start from a previous converged solve on the same meshes (e.g. the
+    # previous step of a GaugeH2 calibration). The solution is close to linear
+    # in GaugeH2, so densities and sources are scaled by the gauge ratio; the
+    # outer iteration then converges in fewer passes to the same tolerance.
+    warm = _usable_warm_start(warm_start, kh_mesh, kh2_mesh)
+    if warm
+        scale = GaugeH2 / warm_start[:GaugeH2]
+        fH .= scale .* warm_start[:fH]
+        fH2 .= scale .* warm_start[:fH2]
+        nH2 .= scale .* warm_start[:nH2]
+        nHP .= scale .* warm_start[:nHP]
+        THP .= warm_start[:THP]
+        SideWallHM .= scale .* warm_start[:SideWallHM]
+        SpH2 .= (scale * warm_start[:SI]) .* SpH2_hat
+        SH2 .= SpH2 .+ 0.5 .* SideWallHM
+    end
 
     # -------------------------------------------------------------------------
     # Interpolate vxi for molecular and atomic meshes
@@ -361,6 +393,11 @@ function kn1d(
 
     while true
         iter += 1
+        if iter > max_iter
+            @warn prompt * "fH/fH2 iteration did not converge to truncate = $(truncate) in max_iter = $(max_iter) iterations; returning the last iterate"
+            iter = max_iter
+            break
+        end
 
         if debrief
             println(prompt * "fH/fH2 Iteration: " * sval(iter))
@@ -484,6 +521,21 @@ function kn1d(
     # -------------------------------------------------------------------------
     # End iteration
     # -------------------------------------------------------------------------
+
+    if warm_start !== nothing
+        warm_start[:GaugeH2] = GaugeH2
+        warm_start[:xH] = copy(kh_mesh.x)
+        warm_start[:xH2] = copy(kh2_mesh.x)
+        warm_start[:fH] = copy(fH)
+        warm_start[:fH2] = copy(fH2)
+        warm_start[:nH2] = copy(nH2)
+        warm_start[:nHP] = copy(nHP)
+        warm_start[:THP] = copy(THP)
+        warm_start[:SideWallHM] = copy(SideWallHM)
+        warm_start[:SI] = trapz(kh2_mesh.x, SpH2)
+        warm_start[:outer_iterations] = iter
+        warm_start[:warm] = warm
+    end
 
     gamma_h2 = interp_1d(kh2_mesh.x, kh2_results.GammaxH2, kh_mesh.x)
     gam = 2.0 .* gamma_h2 .+ kh_results.GammaxH

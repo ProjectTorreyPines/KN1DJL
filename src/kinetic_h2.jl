@@ -643,6 +643,9 @@ function _init_sig_kernels!(kh2::KineticH2)::Nothing
     SIG_H2_H = Array{Float64, 2}(undef, nvel, nvel)
     SIG_H2_P = Array{Float64, 2}(undef, nvel, nvel)
 
+    # Warn once here: logging with maxlog inside the threaded loop races on
+    # the logger's message counter ("Multiple concurrent writes to Dict").
+    @warn "WARNING in SIGMA_EL_HH_HH => using momentum transfer as viscosity cross-section" maxlog=1
     Threads.@threads for j2 in 1:nvx
         @inbounds begin
             vx2 = vx[j2]
@@ -672,7 +675,7 @@ function _init_sig_kernels!(kh2::KineticH2)::Nothing
                             dtheta = KH_DTHETA[c]
 
                             s_cx += vv * sigma_cx_hh(vv2 * scale_cx) * dtheta
-                            s_h2_h2 += (base - 2.0 * dvx2) * vv * sigma_el_hh_hh(vv2 * scale_h2_h2, vis=true) * dtheta / 8.0
+                            s_h2_h2 += (base - 2.0 * dvx2) * vv * sigma_el_hh_hh(vv2 * scale_h2_h2) * dtheta / 8.0
                             s_h2_h += vv * sigma_el_h_hh(vv2 * scale_h2_h) * dtheta
                             s_h2_p += vv * sigma_el_p_hh(vv2 * scale_h2_h) * dtheta
                         end
@@ -1191,6 +1194,14 @@ function _compute_omega_values(kh2::KineticH2,
                 Wperp_paraH2[k] = -s / nH2[k]
             end
         end
+        # Apply the flattened velocity-space collision kernel at every x at
+        # once: alpha[:, k] = SIG_H2_H2 * vec(fH2[:, :, k]). The flattening is
+        # Julia's column-major order (row = i + (j - 1) * nvr), equivalent to
+        # NumPy reshape(..., order="F") in the reference implementation. One
+        # BLAS matrix-matrix product is ~100x faster than per-x scalar loops.
+        nvel = nvr * nvx
+        fH2_flat = reshape(fH2, nvel, nx)
+        alpha = kh2.internal.SIG_H2_H2 * fH2_flat
         @inbounds for k in 1:nx
             s = 0.0
 
@@ -1199,21 +1210,9 @@ function _compute_omega_values(kh2::KineticH2,
 
                 for i in 1:nvr
                     row = i + (j - 1) * nvr
-
-                    # Apply the flattened velocity-space collision kernel using
-                    # Julia's column-major order, equivalent to NumPy
-                    # reshape(..., order="F") in the reference implementation.
-                    alpha_ij = 0.0
-                    for j2 in 1:nvx
-                        for i2 in 1:nvr
-                            col = i2 + (j2 - 1) * nvr
-                            alpha_ij += kh2.internal.SIG_H2_H2[row, col] * fH2[i2, j2, k]
-                        end
-                    end
-
                     s += kh2.dvr_vol[i] *
-                         alpha_ij *
-                         fH2[i, j, k] *
+                         alpha[row, k] *
+                         fH2_flat[row, k] *
                          dvxj
                 end
             end
