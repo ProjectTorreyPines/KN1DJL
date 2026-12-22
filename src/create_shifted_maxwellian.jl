@@ -358,10 +358,10 @@ function create_shifted_maxwellian(
     maxwell = zeros(Float64, nvr, nvx, nk)
     vth = sqrt(2.0 * Q * Tnorm / (mu * H_MASS))
     vsd = VSpaceDifferentials(vr, vx)
-    scratches = [MaxwellianScratch(nvr, nvx) for _ in 1:Threads.nthreads()]
-    variables = [Vector{Float64}(undef, nvr) for _ in 1:Threads.nthreads()]
+    scratches = [MaxwellianScratch(nvr, nvx) for _ in 1:Threads.maxthreadid()]
+    variables = [Vector{Float64}(undef, nvr) for _ in 1:Threads.maxthreadid()]
 
-    Threads.@threads for k in 1:nk
+    Threads.@threads :static for k in 1:nk
         Tmaxwell[k] <= 0.0 && continue
         tid = Threads.threadid()
         scratch = scratches[tid]

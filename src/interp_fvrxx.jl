@@ -224,9 +224,9 @@ function _interp_fvrxx_compensate!(
     nvr_b = length(mesh_b.vr)
     nvx_b = length(mesh_b.vx)
     sqrt_Tnorm_b = sqrt(mesh_b.Tnorm)
-    scratches = [MaxwellianScratch(nvr_b, nvx_b) for _ in 1:Threads.nthreads()]
+    scratches = [MaxwellianScratch(nvr_b, nvx_b) for _ in 1:Threads.maxthreadid()]
 
-    Threads.@threads for k in x_bound.start:x_bound.stop
+    Threads.@threads :static for k in x_bound.start:x_bound.stop
         nb = 0.0
         @inbounds for j in eachindex(mesh_b.vx)
             dvxj = vdiff_b.dvx[j]
