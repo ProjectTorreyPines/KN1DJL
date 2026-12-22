@@ -358,40 +358,43 @@ function create_shifted_maxwellian(
     maxwell = zeros(Float64, nvr, nvx, nk)
     vth = sqrt(2.0 * Q * Tnorm / (mu * H_MASS))
     vsd = VSpaceDifferentials(vr, vx)
-    scratches = [MaxwellianScratch(nvr, nvx) for _ in 1:Threads.maxthreadid()]
-    variables = [Vector{Float64}(undef, nvr) for _ in 1:Threads.maxthreadid()]
+    # One task per chunk, each with its own scratch: safe when called from
+    # several tasks at once or from inside another threaded loop (indexing
+    # shared buffers by threadid() is not).
+    @sync for ks in _thread_chunks(1:nk)
+        Threads.@spawn begin
+            scratch = MaxwellianScratch(nvr, nvx)
+            variable = Vector{Float64}(undef, nvr)
+            for k in ks
+                Tmaxwell[k] <= 0.0 && continue
 
-    Threads.@threads :static for k in 1:nk
-        Tmaxwell[k] <= 0.0 && continue
-        tid = Threads.threadid()
-        scratch = scratches[tid]
-        variable = variables[tid]
+                scale = mol * Tnorm / Tmaxwell[k]
+                shift = vx_shift[k] / vth
+                @inbounds for j in 1:nvx, i in 1:nvr
+                    arg = -((vr[i]^2 + (vx[j] - shift)^2) * scale)
+                    maxwell[i, j, k] = exp((-80.0 < arg < 0.0) ? arg : -80.0)
+                end
 
-        scale = mol * Tnorm / Tmaxwell[k]
-        shift = vx_shift[k] / vth
-        @inbounds for j in 1:nvx, i in 1:nvr
-            arg = -((vr[i]^2 + (vx[j] - shift)^2) * scale)
-            maxwell[i, j, k] = exp((-80.0 < arg < 0.0) ? arg : -80.0)
+                fk = @view maxwell[:, :, k]
+                _normalize_slice!(fk, variable, vsd)
+
+                target_energy = vx_shift[k]^2 + (3.0 * Q * Tmaxwell[k] / (mol * mu * H_MASS))
+                compensate_distribution!(
+                    scratch.out,
+                    scratch,
+                    fk,
+                    vsd,
+                    vr,
+                    vx,
+                    vth,
+                    vx_shift[k],
+                    target_energy,
+                )
+                fk .= scratch.out
+
+                _normalize_slice!(fk, variable, vsd)
+            end
         end
-
-        fk = @view maxwell[:, :, k]
-        _normalize_slice!(fk, variable, vsd)
-
-        target_energy = vx_shift[k]^2 + (3.0 * Q * Tmaxwell[k] / (mol * mu * H_MASS))
-        compensate_distribution!(
-            scratch.out,
-            scratch,
-            fk,
-            vsd,
-            vr,
-            vx,
-            vth,
-            vx_shift[k],
-            target_energy,
-        )
-        fk .= scratch.out
-
-        _normalize_slice!(fk, variable, vsd)
     end
 
     return maxwell

@@ -1,6 +1,6 @@
 name = "KN1DJl"
 uuid = "7fd5fda0-7b43-42f4-8313-044b2a2fa782"
-version = "0.1.0"
+version = "0.1.1"
 
 [deps]
 BenchmarkTools = "6e4b80f9-dd63-53aa-95a3-0cdb28fa8baf"

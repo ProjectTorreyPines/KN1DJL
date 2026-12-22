@@ -282,6 +282,13 @@ function nh_saha(jh::JohnsonHinnov, ne::AbstractVector{<:Real}, Te::AbstractVect
     return result
 end
         
+# ne and Te clamped to the Johnson-Hinnov table range (knots are in log space)
+function _jh_clamp(jh::JohnsonHinnov, ne::AbstractVector{<:Real}, Te::AbstractVector{<:Real})
+    dmin, dmax = extrema(jh.dknot)
+    tmin, tmax = extrema(jh.tknot)
+    return exp.(clamp.(log.(Float64.(ne)), dmin, dmax)), exp.(clamp.(log.(Float64.(Te)), tmin, tmax))
+end
+
 function lyman_alpha(jh::JohnsonHinnov, ne::AbstractVector{<:Real}, Te::AbstractVector{<:Real}, N0::AbstractVector{<:Real}; no_null::Bool=false)::Vector{Float64}
     length(ne) == length(Te) || throw(DimensionMismatch("ne and Te must have the same length"))
     length(ne) == length(N0) || throw(DimensionMismatch("ne and N0 must have the same length"))
@@ -290,8 +297,11 @@ function lyman_alpha(jh::JohnsonHinnov, ne::AbstractVector{<:Real}, Te::Abstract
     photons = fill(1.0e32, n)
     r02 = jhr_coef(jh, ne, Te, 0, 2; no_null=no_null)
     r12 = jhr_coef(jh, ne, Te, 1, 2; no_null=no_null)
-    NHSaha1 = nh_saha(jh, ne, Te, 1)
-    NHSaha2 = nh_saha(jh, ne, Te, 2)
+    # with no_null, evaluate the Saha factors on the clamped table range too, as the
+    # rate coefficients are; otherwise at low Te they overflow to the 1e32 placeholder
+    ne_s, Te_s = no_null ? _jh_clamp(jh, ne, Te) : (ne, Te)
+    NHSaha1 = nh_saha(jh, ne_s, Te_s, 1)
+    NHSaha2 = nh_saha(jh, ne_s, Te_s, 2)
     ok = findall((0.0 .< N0) .& (N0 .< 1.0e32) .& (r02 .< 1.0e32) .& (r12 .< 1.0e32) .& (NHSaha1 .< 1.0e32) .& (NHSaha2 .< 1.0e32))
     photons[ok] = jh.a_lyman[1] .* (r02[ok] .+ (r12[ok] .* N0[ok] ./ NHSaha1[ok])) .* NHSaha2[ok]
     result[ok] = 13.6057 * 0.75 .* photons[ok] * 1.6e-19
@@ -306,8 +316,11 @@ function balmer_alpha(jh::JohnsonHinnov, ne::AbstractVector{<:Real}, Te::Abstrac
     photons = fill(1.0e32, n)
     r03 = jhr_coef(jh, ne, Te, 0, 3; no_null=no_null)
     r13 = jhr_coef(jh, ne, Te, 1, 3; no_null=no_null)
-    NHSaha1 = nh_saha(jh, ne, Te, 1)
-    NHSaha3 = nh_saha(jh, ne, Te, 3)
+    # with no_null, evaluate the Saha factors on the clamped table range too, as the
+    # rate coefficients are; otherwise at low Te they overflow to the 1e32 placeholder
+    ne_s, Te_s = no_null ? _jh_clamp(jh, ne, Te) : (ne, Te)
+    NHSaha1 = nh_saha(jh, ne_s, Te_s, 1)
+    NHSaha3 = nh_saha(jh, ne_s, Te_s, 3)
     ok = findall((0.0 .< N0) .& (N0 .< 1.0e32) .& (r03 .< 1.0e32) .& (r13 .< 1.0e32) .& (NHSaha1 .< 1.0e32) .& (NHSaha3 .< 1.0e32))
     photons[ok] = jh.a_balmer[1] .* (r03[ok] .+ (r13[ok] .* N0[ok] ./ NHSaha1[ok])) .* NHSaha3[ok]
     result[ok] = 13.6057 * (0.25 - 1.0/9.0) .* photons[ok] * 1.6e-19

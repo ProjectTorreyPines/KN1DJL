@@ -420,3 +420,10 @@ function _build_linear_interp_1d(
     ext = extrapolate(base, Line())
     return KN1DLinearInterp1D(x_sorted, ext, 0.0, true)
 end
+
+# Split `r` into at most `Threads.nthreads()` contiguous chunks, one per task.
+function _thread_chunks(r::AbstractUnitRange{<:Integer})
+    n = length(r)
+    n == 0 && return typeof(r)[]
+    return collect(Iterators.partition(r, cld(n, min(Threads.nthreads(), n))))
+end

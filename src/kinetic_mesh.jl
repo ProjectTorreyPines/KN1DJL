@@ -73,7 +73,8 @@ function KineticMesh(
         expdown = max(-5.0, minimum(y))
         xmax = min(interp_1d(y, x, expdown; fill_value="extrapolate"), xmax_clip)
     else
-        xmax = min(interp_1d(y, x, -10.0), xmax_clip)
+        # same guard as the atomic mesh: on short, low-density domains y never reaches -10
+        xmax = min(interp_1d(y, x, max(-10.0, minimum(y)); fill_value="extrapolate"), xmax_clip)
     end
     xmin = x[1]
 
